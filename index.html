@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Ñalaga</title>
+
+<style>
+body {
+  margin: 0;
+  background: black;
+  color: white;
+  font-family: Arial, sans-serif;
+  text-align: center;
+  overflow: hidden;
+}
+
+canvas {
+  display: block;
+  margin: auto;
+  border: 2px solid white;
+  max-width: 100vw;
+}
+
+#menu, #pause {
+  position: fixed;
+  inset: 0;
+  background: rgba(0,0,0,0.9);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  z-index: 10;
+}
+
+#pause { display: none; }
+
+button {
+  font-size: 20px;
+  padding: 12px 24px;
+  margin: 10px;
+}
+
+#controls {
+  position: fixed;
+  bottom: 10px;
+  width: 100%;
+  display: flex;
+  justify-content: space-around;
+}
+
+.control {
+  width: 70px;
+  height: 70px;
+  border-radius: 50%;
+  background: rgba(255,255,255,0.15);
+  border: 2px solid white;
+  color: white;
+  font-size: 28px;
+}
+</style>
+</head>
+
+<body>
+
+<h3 id="hud"></h3>
+
+<div id="menu">
+  <h1>Ñalaga</h1>
+  <p>PC: A D / Flechas – W disparar</p>
+  <p>Móvil: botones</p>
+  <button onclick="start()">Jugar</button>
+</div>
+
+<div id="pause">
+  <h2>Pausa</h2>
+  <button onclick="resume()">Continuar</button>
+</div>
+
+<canvas id="game" width="400" height="600"></canvas>
+
+<div id="controls">
+  <button class="control" id="left">⬅️</button>
+  <button class="control" id="shoot">🔫</button>
+  <button class="control" id="right">➡️</button>
+</div>
+
+<script>
+const c = document.getElementById("game");
+const ctx = c.getContext("2d");
+
+let playing=false, paused=false;
+let puntos=0, vidas=3, escudo=false, escudoT=0;
+let record=localStorage.getItem("record")||0;
+
+const nave={x:200,y:500,s:6};
+let meteoritos=[], disparos=[], powerups=[], explosiones=[];
+let keys={};
+
+/* 🌌 ESTRELLAS PARALLAX */
+const capas=[
+  {s:0.5, e:[]},
+  {s:1, e:[]},
+  {s:2, e:[]}
+];
+capas.forEach(ca=>{
+  for(let i=0;i<30;i++)
+    ca.e.push({x:Math.random()*c.width,y:Math.random()*c.height});
+});
+
+/* 🎮 INPUT */
+document.addEventListener("keydown",e=>{
+  keys[e.key.toLowerCase()]=true;
+  if(e.key==="w"||e.key==="ArrowUp") shoot();
+  if(e.key==="Escape") togglePause();
+});
+document.addEventListener("keyup",e=>keys[e.key.toLowerCase()]=false);
+
+/* 📱 TÁCTIL */
+["left","right","shoot"].forEach(id=>{
+  const b=document.getElementById(id);
+  b.addEventListener("touchstart",e=>{
+    e.preventDefault();
+    if(id==="left") keys.left=true;
+    if(id==="right") keys.right=true;
+    if(id==="shoot") shoot();
+  });
+  b.addEventListener("touchend",()=>{
+    keys.left=keys.right=false;
+  });
+});
+
+function start(){
+  document.getElementById("menu").style.display="none";
+  playing=true;
+  loop();
+}
+
+function togglePause(){
+  if(!playing) return;
+  paused=!paused;
+  document.getElementById("pause").style.display=paused?"flex":"none";
+}
+
+function resume(){
+  paused=false;
+  document.getElementById("pause").style.display="none";
+  loop();
+}
+
+/* 🔫 */
+function shoot(){
+  disparos.push({x:nave.x,y:nave.y,v:-8});
+}
+
+/* ☄️ */
+function meteor(){
+  meteoritos.push({x:Math.random()*c.width,y:-20,r:15,v:2+Math.random()*2});
+}
+
+/* ⚡ POWERUP */
+function power(x,y){
+  powerups.push({x,y,t:Math.random()<0.5?"vida":"escudo"});
+}
+
+/* 💥 EXPLOSIÓN */
+function explosion(x,y){
+  explosiones.push({x,y,f:20});
+}
+
+/* 🔁 */
+function update(){
+  capas.forEach(ca=>{
+    ca.e.forEach(e=>{
+      e.y+=ca.s;
+      if(e.y>c.height) e.y=0;
+    });
+  });
+
+  if((keys.a||keys.arrowleft||keys.left)&&nave.x>20) nave.x-=nave.s;
+  if((keys.d||keys.arrowright||keys.right)&&nave.x<c.width-20) nave.x+=nave.s;
+
+  meteoritos.forEach(m=>m.y+=m.v);
+  disparos.forEach(d=>d.y+=d.v);
+
+  explosiones.forEach(ex=>ex.f--);
+  explosiones=explosiones.filter(e=>e.f>0);
+
+  if(escudo && --escudoT<=0) escudo=false;
+}
+
+/* 💥 COLISIONES */
+function collisions(){
+  meteoritos.forEach((m,i)=>{
+    if(Math.abs(m.x-nave.x)<20 && Math.abs(m.y-nave.y)<20){
+      explosion(m.x,m.y);
+      meteoritos.splice(i,1);
+      if(!escudo){
+        vidas--;
+        escudo=true; escudoT=120;
+        if(navigator.vibrate) navigator.vibrate(200);
+      }
+    }
+
+    disparos.forEach((d,j)=>{
+      if(Math.hypot(d.x-m.x,d.y-m.y)<m.r){
+        explosion(m.x,m.y);
+        meteoritos.splice(i,1);
+        disparos.splice(j,1);
+        puntos+=10;
+        if(Math.random()<0.2) power(m.x,m.y);
+      }
+    });
+  });
+
+  powerups.forEach((p,i)=>{
+    if(Math.abs(p.x-nave.x)<20 && Math.abs(p.y-nave.y)<20){
+      if(p.t==="vida") vidas++;
+      else {escudo=true; escudoT=180;}
+      powerups.splice(i,1);
+    }
+    p.y+=2;
+  });
+}
+
+/* 🎨 */
+function draw(){
+  ctx.clearRect(0,0,c.width,c.height);
+
+  capas.forEach(ca=>{
+    ctx.fillStyle="white";
+    ca.e.forEach(e=>ctx.fillRect(e.x,e.y,2,2));
+  });
+
+  ctx.fillStyle="cyan";
+  ctx.beginPath();
+  ctx.moveTo(nave.x,nave.y);
+  ctx.lineTo(nave.x-15,nave.y+40);
+  ctx.lineTo(nave.x+15,nave.y+40);
+  ctx.fill();
+
+  if(escudo){
+    ctx.strokeStyle="blue";
+    ctx.beginPath();
+    ctx.arc(nave.x,nave.y+20,25,0,Math.PI*2);
+    ctx.stroke();
+  }
+
+  ctx.fillStyle="brown";
+  meteoritos.forEach(m=>{
+    ctx.beginPath();
+    ctx.arc(m.x,m.y,m.r,0,Math.PI*2);
+    ctx.fill();
+  });
+
+  ctx.fillStyle="yellow";
+  disparos.forEach(d=>ctx.fillRect(d.x-2,d.y,4,10));
+
+  ctx.fillStyle="green";
+  powerups.forEach(p=>{
+    ctx.fillRect(p.x-8,p.y-8,16,16);
+  });
+
+  ctx.fillStyle="orange";
+  explosiones.forEach(e=>{
+    ctx.beginPath();
+    ctx.arc(e.x,e.y,20-e.f,0,Math.PI*2);
+    ctx.fill();
+  });
+
+  hud.textContent=`vida ${vidas} | puntos ${puntos} | record ${record}`;
+}
+
+/* 🔁 LOOP */
+function loop(){
+  if(!playing||paused) return;
+
+  if(vidas<=0){
+    if(puntos>record) localStorage.setItem("record",puntos);
+    alert("GAME OVER kp/puntos");
+    location.reload();
+    return;
+  }
+
+  update();
+  collisions();
+  draw();
+
+  if(Math.random()<0.03) meteor();
+
+  requestAnimationFrame(loop);
+}
+</script>
+
+</body>
+</html>
